@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """插图样式：画出来像人做的期刊插图，不像 AI 模板。规则见 references/figure-style.md。
 
-配色方案由用户选（见 references/figure-style.md 第五节），用 use(scheme=...) 设定：
+配色方案由用户选（见 references/figure-style.md 第五节），用 use(scheme=..., palette=...) 设定：
 - "mono"   黑白灰：黑线白底、灰度填充，用线型和数据点符号区分曲线。没法问用户时用它。
-- "accent" 灰色加一种主色：要突出的那组用主色（Okabe-Ito 蓝 #0072B2），其余黑、灰。
-- "color"  彩色：取色盲友好的 Okabe-Ito 色板（Nature 作图指南推荐，Wong 2011），仍带不同符号。
+- "accent" 灰色加一种主色：要突出的那组用色板主色，其余黑、灰。
+- "color"  彩色：低饱和色板，默认“雾蓝杏橙”（mist），另有 teal / earth / morandi。
+颜色的用法：曲线、折线用色板颜色略加深（细线才看得清）；柱子、面积用色板原色再调淡，保持柔和。
+不用深蓝（藏青、海军蓝、#0072B2、matplotlib 默认 #1f77b4）、Excel 默认配色、彩虹色、大面积高饱和红绿。
 三种方案的版式一样：四边坐标框、刻度朝内、黑字、直角框，都不用彩色字、圆角彩框、阴影和箭头注释。
 
 用法::
@@ -47,14 +49,59 @@ LINESTYLES = ["-", "--", "-.", ":", (0, (5, 1, 1, 1, 1, 1))]
 MARKERS = ["s", "o", "^", "D", "v", "x"]
 # 柱、面的灰度填充：白、浅灰、深灰、斜线、交叉线、网点，边框一律黑色
 FILLS = [("white", ""), ("#BFBFBF", ""), ("#595959", ""), ("white", "////"), ("white", "xxxx"), ("white", "....")]
-# 彩色：Okabe-Ito 色板，色盲友好，没有红绿对比
-OKABE_ITO = ["#000000", "#0072B2", "#D55E00", "#009E73", "#E69F00", "#56B4E9", "#CC79A7", "#F0E442"]
-COLOR_ORDER = ["#0072B2", "#D55E00", "#009E73", "#E69F00", "#56B4E9", "#CC79A7", "#000000"]  # 黄色在白底上看不清，不用
-ACCENT = "#0072B2"     # “灰色加一种主色”的主色
+# 彩色：四套低饱和色板，每套前 7 色循环使用，第 1 色是主色（accent 方案也用它）
+PALETTES = {
+    "mist":    ["#6FA0CC", "#F0A472", "#82BE9E", "#E6C661", "#A895CF", "#E58D8B", "#86C4D4"],   # 雾蓝杏橙（默认）
+    "teal":    ["#3F8F8B", "#E59A6A", "#8DB07A", "#E2B84E", "#8E7FBF", "#76A8D0", "#C97A80"],   # 青绿主调
+    "earth":   ["#6A9A50", "#D3855D", "#DDAE4A", "#7F6DAA", "#5EA79F", "#B4677B", "#A68A64"],   # 大地色，不用蓝
+    "morandi": ["#8AA6BF", "#D49C8C", "#9DB596", "#D9BC82", "#A99CC6", "#94BFC4", "#C7A0B2"],   # 浅莫兰迪
+}
+PALETTE_NAMES = {"mist": "雾蓝杏橙", "teal": "青绿主调", "earth": "大地色", "morandi": "浅莫兰迪"}
 SCHEMES = ("mono", "accent", "color")
+LINE_DARKEN = 0.82     # 曲线：色板颜色乘 0.82，略深一点，细线才看得清
+FILL_TINT = 0.22       # 柱子、面积：色板颜色向白色混 22%，饱和度压到 0.55 以下
+OTHER_GREYS = ["#C9C9C9", "#ADADAD", "#8F8F8F", "#737373"]   # accent 方案里非重点柱子的灰
 
 _TEXT_PT = 10.5
 _SCHEME = "mono"
+_PALETTE = "mist"
+
+
+def _hex(rgb):
+    return "#%02X%02X%02X" % tuple(max(0, min(255, round(c * 255))) for c in rgb)
+
+
+def _rgb(hexcolor):
+    h = hexcolor.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def is_deep_blue(color: str) -> bool:
+    """深蓝（藏青、海军蓝、钢蓝，如 #0072B2、#1f77b4）：色相在蓝区、饱和度 ≥ 0.45、明度 ≤ 0.75。一律不用。"""
+    import colorsys
+    h, s, v = colorsys.rgb_to_hsv(*_rgb(color))
+    return 0.53 <= h <= 0.70 and s >= 0.45 and v <= 0.75
+
+
+def darken(color: str, factor: float = LINE_DARKEN) -> str:
+    """颜色按比例变深，用于曲线、折线。蓝色加深后会变成深蓝，这时保持原色。"""
+    out = _hex(tuple(c * factor for c in _rgb(color)))
+    return color if is_deep_blue(out) else out
+
+
+def tint(color: str, amount: float = FILL_TINT) -> str:
+    """颜色向白色混合，amount=0 原色、1 纯白，用于柱子、面积、区间带。"""
+    return _hex(tuple(c + (1 - c) * amount for c in _rgb(color)))
+
+
+def palette() -> list:
+    """当前色板的 7 种颜色（原色）。"""
+    return list(PALETTES[_PALETTE])
+
+
+def accent() -> str:
+    """主色：当前色板的第 1 色。"""
+    return PALETTES[_PALETTE][0]
 
 
 def _pick(cands):
@@ -62,13 +109,16 @@ def _pick(cands):
     return [c for c in cands if c in have]
 
 
-def use(text_pt: float = 10.5, scheme: str = "mono"):
+def use(text_pt: float = 10.5, scheme: str = "mono", palette: str = "mist"):
     """设置全局样式。text_pt 是图中所有文字（刻度、标目、图例、框内文字）印出来的字号；
-    scheme 是用户选的配色方案："mono" 黑白灰、"accent" 灰色加一种主色、"color" 彩色。"""
-    global _TEXT_PT, _SCHEME
+    scheme 是用户选的配色方案："mono" 黑白灰、"accent" 灰色加一种主色、"color" 彩色；
+    palette 是 accent / color 方案用的色板：mist（雾蓝杏橙，默认）/ teal / earth / morandi。"""
+    global _TEXT_PT, _SCHEME, _PALETTE
     if scheme not in SCHEMES:
         raise ValueError(f"scheme 只能是 {SCHEMES}")
-    _TEXT_PT, _SCHEME = text_pt, scheme
+    if palette not in PALETTES:
+        raise ValueError(f"palette 只能是 {tuple(PALETTES)}")
+    _TEXT_PT, _SCHEME, _PALETTE = text_pt, scheme, palette
     latin, cjk = _pick(LATIN_FONTS), _pick(CJK_FONTS)
     if not cjk:
         warnings.warn("本机没有找到宋体类中文字体（SimSun、Songti SC、STSong……），图中中文会显示成方框；"
@@ -145,15 +195,16 @@ def figure(width_cm: float = 12, height_cm: float | None = None, nrows: int = 1,
 def line_styles(n: int, scheme: str | None = None, highlight: int = 0, hollow_every: int = 2):
     """n 条曲线的样式，按配色方案（默认取 use() 设定的）：
     mono   黑色，用线型 + 符号区分；
-    accent 第 highlight 条用主色实线，其余黑色、换线型；
-    color  Okabe-Ito 色板，实线，仍带不同符号（黑白打印也分得清）。"""
+    accent 第 highlight 条用主色（略加深）实线，其余黑色、换线型；
+    color  色板颜色略加深，实线，仍带不同符号（黑白打印也分得清）。"""
     scheme = scheme or _SCHEME
+    pal = PALETTES[_PALETTE]
     out = []
     for i in range(n):
         if scheme == "color":
-            color, ls = COLOR_ORDER[i % len(COLOR_ORDER)], "-"
+            color, ls = darken(pal[i % len(pal)]), "-"
         elif scheme == "accent":
-            color = ACCENT if i == highlight else "black"
+            color = darken(pal[0]) if i == highlight else "black"
             others = [j for j in range(n) if j != highlight]
             ls = "-" if i == highlight else LINESTYLES[1 + others.index(i) % (len(LINESTYLES) - 1)]
         else:
@@ -167,21 +218,22 @@ def line_styles(n: int, scheme: str | None = None, highlight: int = 0, hollow_ev
 
 
 def bar_styles(n: int, scheme: str | None = None, highlight: int = 0):
-    """n 组柱子的样式，边框一律黑色：
+    """n 组柱子的样式，边框一律黑色细线：
     mono   白、浅灰、深灰、斜线、交叉线、网点；
-    accent 第 highlight 组用主色，其余浅灰、白、斜线；
-    color  Okabe-Ito 色板。"""
+    accent 第 highlight 组用主色（调淡），其余由浅到深的灰；
+    color  色板颜色调淡后填充，低饱和、柔和。"""
     scheme = scheme or _SCHEME
+    pal = PALETTES[_PALETTE]
     out = []
     for i in range(n):
         if scheme == "color":
-            out.append({"facecolor": COLOR_ORDER[i % len(COLOR_ORDER)], "edgecolor": "black", "linewidth": AXIS_PT})
-        elif scheme == "accent" and i == highlight:
-            out.append({"facecolor": ACCENT, "edgecolor": "black", "linewidth": AXIS_PT})
+            out.append({"facecolor": tint(pal[i % len(pal)]), "edgecolor": "black", "linewidth": AXIS_PT})
+        elif scheme == "accent":
+            k = [j for j in range(n) if j != highlight].index(i) if i != highlight else None
+            fc = tint(pal[0]) if k is None else OTHER_GREYS[k % len(OTHER_GREYS)]
+            out.append({"facecolor": fc, "edgecolor": "black", "linewidth": AXIS_PT})
         else:
-            fills = FILLS if scheme == "mono" else [FILLS[1], FILLS[0], FILLS[3], FILLS[4], FILLS[5]]
-            k = i if scheme == "mono" else [j for j in range(n) if j != highlight].index(i)
-            fc, hatch = fills[k % len(fills)]
+            fc, hatch = FILLS[i % len(FILLS)]
             out.append({"facecolor": fc, "hatch": hatch, "edgecolor": "black", "linewidth": AXIS_PT})
     return out
 
@@ -248,7 +300,7 @@ def box(ax, x: float, y: float, text: str, w: float | None = None, h: float | No
     em = _TEXT_PT / 72 * 2.54
     w = w or max(2.0, max(sum(1.0 if ord(c) > 0x2E80 else 0.55 for c in s) for s in lines) * em + 0.6)
     h = h or max(0.9, len(lines) * em * 1.35 + 0.4)
-    edge = ACCENT if (bold and _SCHEME != "mono") else "black"
+    edge = darken(accent()) if (bold and _SCHEME != "mono") else "black"
     ax.add_patch(Rectangle((x - w / 2, y - h / 2), w, h, facecolor=fill, edgecolor=edge,
                            linewidth=AXIS_PT * (2 if bold else 1), linestyle="--" if dashed else "-",
                            joinstyle="miter"))
