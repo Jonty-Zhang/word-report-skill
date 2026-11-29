@@ -440,6 +440,39 @@ def pagination_checks(work):
     return ["分页：" + e for e in errs]
 
 
+def figure_style_checks(work):
+    """作图样式：三种配色方案都能出图；mono 只有黑白灰，accent 只有一组主色，color 用 Okabe-Ito。"""
+    import figure_style as fs
+    errs = []
+    gray = lambda c: c in ("black", "white") or (c.startswith("#") and c[1:3] == c[3:5] == c[5:7])  # noqa: E731
+    for scheme in fs.SCHEMES:
+        fs.use(text_pt=10.5, scheme=scheme)
+        ls, bs = fs.line_styles(3), fs.bar_styles(3)
+        lc, bc = [s["color"] for s in ls], [s["facecolor"] for s in bs]
+        if scheme == "mono" and not all(gray(c) for c in lc + bc):
+            errs.append(f"mono 方案出现了彩色：{lc + bc}")
+        if scheme == "accent" and (lc.count(fs.ACCENT) != 1 or bc.count(fs.ACCENT) != 1):
+            errs.append(f"accent 方案应只有一组主色：{lc} / {bc}")
+        if scheme == "color" and not all(c in fs.OKABE_ITO for c in lc + bc):
+            errs.append(f"color 方案用了 Okabe-Ito 以外的颜色：{lc + bc}")
+        if len({(s["marker"]) for s in ls}) != 3:
+            errs.append(f"{scheme} 方案的曲线没有用不同符号区分")
+        fig, ax = fs.figure(width_cm=8)
+        for st in ls:
+            ax.plot([0, 1, 2], [0, 1, 4], **st)
+        fs.axis_labels(ax, "$t$/s", "$U$/V")
+        out = fs.save(fig, os.path.join(work, f"fig_{scheme}.png"))
+        if not os.path.getsize(out):
+            errs.append(f"{scheme} 方案没有导出图片")
+    try:
+        fs.use(scheme="rainbow")
+        errs.append("不存在的配色方案没有报错")
+    except ValueError:
+        pass
+    fs.use()
+    return ["作图样式：" + e for e in errs]
+
+
 def main():
     work = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="word-report-selftest-")
     os.makedirs(work, exist_ok=True)
@@ -506,6 +539,7 @@ def main():
     failures += gbt_checks()
     failures += table_variant_checks(work)
     failures += pagination_checks(work)
+    failures += figure_style_checks(work)
 
     print("工作目录：", work)
     if failures:
