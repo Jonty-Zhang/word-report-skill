@@ -7,6 +7,7 @@
 - **字号**：全文任何位置不小于 10 pt，表格、图题、代码、页码都算。
 - **页码**：一律加，页脚居中；`finalize` 自动加，检查脚本没找到页码会报错。
 - **图片**：按类型给宽度区间，上限 15 cm 宽、18 cm 高，保持比例，清晰度不低于 150 dpi。
+- **自己画的图**：像人做的期刊插图，不像 AI 模板。四边坐标框、刻度朝内，曲线带不同符号，框图直角细黑线；配色由用户在黑白灰、灰色加一种主色、彩色（色盲友好）里选；不用彩色字、圆角框、阴影和彩色箭头注释。`figure_style.py` 一行设好样式。
 - **缺点表述**：只在一处集中写，2–4 句，具体、向前看；其他章节不加让步尾巴。
 - **禁用表述**："按照用户要求""课堂要求""以下是""更好的做法是…但为了简便…"这类元话语和自贬一律不出现。
 - **自称与语气**：论文用"本文/笔者"，汇报稿用"我/我们"，实验报告少自称，全文一套。
@@ -22,10 +23,13 @@
 ```
 SKILL.md                     主流程、硬规则速查、交付前检查
 references/format-spec.md    排版规范全文（含图片尺寸表）
+references/figure-style.md   自己画的统计图、框图怎么画（配色、样式、依据）
 references/wording.md        禁用表述、缺点写法、去 AI 味
 references/report-types.md   各文体的自称、语气、结构
 scripts/check_docx.py        成品检查：字号、三线表、大纲、题注与引用、参考文献、图片、禁用短语、缺点分布、自称、空段、页面
 scripts/fit_images.py        修正 docx 里超尺寸 / 变形的图片
+scripts/figure_style.py      matplotlib 作图样式：统计图、框图、流程图
+scripts/pagination.py        估算分页，处理图表换页留下的空白
 scripts/docx_helpers.py      python-docx 建文档的小工具（字体、带大纲的标题、三线表、插图、题注与交叉引用、文献引用与参考文献表、代码块）
 scripts/selftest.py          自测
 ```
@@ -38,7 +42,7 @@ ln -s "$(pwd)/word-report-skill" ~/.agents/skills/word-report
 ln -s ../../.agents/skills/word-report ~/.claude/skills/word-report
 ```
 
-依赖：Python 3 + `python-docx` + `Pillow`。
+依赖：Python 3 + `python-docx` + `Pillow`；自己画图时还要 `matplotlib`、`numpy` 和一种宋体字体。
 
 ## 用法
 
