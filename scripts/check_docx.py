@@ -22,6 +22,8 @@
   MARKDOWN        Markdown 残留（#、**、反引号、```）
   AI_WORD         AI 味词汇超过阈值
   FLAW_SPREAD     缺点表述分散在多个章节
+  MATH_TEXT       正文里手打的式子或 LaTeX 残留，应是 Word 公式（[[math:…]]）
+  NO_TITLE        文档开头没有全文标题
   PRONOUN_MIX     自称混用（笔者/本文 与 我 混用）
   READER_ADDRESS  正文对读者说“您”
   EMPTY_PARAS     连续空段
@@ -1056,6 +1058,64 @@ def check_text(doc, rep):
         rep.warn("DASH", f"破折号 {dash} 处，建议不超过 3 处")
 
 
+# ---------- 公式：手打的式子、LaTeX 残留 ----------
+
+MATH_LATEX_RE = re.compile(
+    r"\$[^$\n]{1,120}\$"
+    r"|\\(?:frac|dfrac|sqrt|sum|int|prod|alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|lambda|mu|nu|xi"
+    r"|pi|rho|sigma|Sigma|tau|phi|varphi|omega|Omega|Delta|Gamma|approx|times|cdot|leq|geq|neq|infty|partial"
+    r"|mathrm|mathbf|text|left|right|hat|bar|overline)(?![A-Za-z])"
+    r"|(?<![A-Za-z\\])[A-Za-z]_\{|\^\{")
+# 单个字母或希腊字母后紧跟等号、约等号、不等号：“ζ = 0.79”“z=1.96”这类手打的式子
+MATH_PLAIN_RE = re.compile(r"(?<![A-Za-z0-9_./:?&#%-])[A-Za-zΑ-Ωα-ω]\s*[=≈≤≥≠]\s*[-−+]?[\dA-Za-zΑ-Ωα-ω(（]")
+_MATH_LETTER = re.compile(r"[A-Za-zΑ-Ωα-ω]")
+
+
+def check_math_text(doc, rep):
+    """正文里的式子应是 Word 公式（LaTeX 转 OMML，helpers 里写 [[math:…]]），不能用普通文字加上下标拼出来。
+    LaTeX 残留（$…$、\frac、x_{…}）报 ERROR；手打的式子（ζ = 0.79、带字母的上下标 run）报 WARN。"""
+    latex, plain, scripts = [], [], []
+    for p in doc.element.body.iter(qn("w:p")):
+        if is_code_like(p):
+            continue
+        t = para_text(p)
+        if not t.strip():
+            continue
+        latex += [m.group(0) for m in MATH_LATEX_RE.finditer(t)]
+        plain += [t[max(0, m.start() - 3):m.end() + 5].strip() for m in MATH_PLAIN_RE.finditer(t)]
+        for r in p.iter(qn("w:r")):
+            rpr = r.find(qn("w:rPr"))
+            va = rpr.find(qn("w:vertAlign")) if rpr is not None else None
+            if va is None or va.get(qn("w:val")) not in ("subscript", "superscript"):
+                continue
+            rt = "".join(x.text or "" for x in r.iter(qn("w:t"))).strip()
+            if rt and not rt.startswith("[") and _MATH_LETTER.search(rt):
+                scripts.append(t[:30])
+                break
+    if latex:
+        rep.error("MATH_TEXT", f"正文里有 LaTeX 残留，没转成 Word 公式：{latex[:6]}；用 [[math:…]] 或 add_equation 生成")
+    if plain or scripts:
+        ex = plain[:6] + [f"“{s}…”里有字母上下标" for s in scripts[:3]]
+        rep.warn("MATH_TEXT", f"正文里有手打的式子，应改成 Word 公式（LaTeX 转 OMML，helpers 里写 [[math:…]]）：{ex}")
+
+
+def check_title(doc, rep):
+    """文档开头应有全文标题：第一个非空段落居中、字号不小于 15 pt、不是章节标题。"""
+    for p in doc.element.body.iter(qn("w:p")):
+        t = para_text(p).strip()
+        if not t:
+            continue
+        ppr = p.find(qn("w:pPr"))
+        jc = ppr.find(qn("w:jc")) if ppr is not None else None
+        centered = jc is not None and jc.get(qn("w:val")) == "center"
+        sizes = [int(sz.get(qn("w:val"))) / 2 for sz in p.iter(qn("w:sz")) if sz.get(qn("w:val"))]
+        outline = ppr is not None and (ppr.find(qn("w:outlineLvl")) is not None or ppr.find(qn("w:pStyle")) is not None
+                                       and (ppr.find(qn("w:pStyle")).get(qn("w:val")) or "").lower().startswith("heading"))
+        if outline or not centered or (sizes and max(sizes) < 15):
+            rep.warn("NO_TITLE", f"文档开头没有全文标题（第一段是“{t[:20]}”）：用 add_title 加一个居中的黑体小二标题")
+        return
+
+
 def check_layout(doc, rep):
     for i, s in enumerate(doc.sections, 1):
         pw, ph = s.page_width / EMU_PER_CM, s.page_height / EMU_PER_CM
@@ -1131,6 +1191,8 @@ def main(argv=None):
     check_fonts(doc, rep, args.min_font, extra_xml_parts(doc))
     check_images(doc, rep, text_w, args.max_fig_width, args.max_fig_height, args.min_dpi)
     check_text(doc, rep)
+    check_math_text(doc, rep)
+    check_title(doc, rep)
     check_tables(doc, rep)
     check_outline(doc, rep)
     check_captions(doc, rep)
