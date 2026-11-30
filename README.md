@@ -6,6 +6,8 @@
 
 - **字号**：全文任何位置不小于 10 pt，表格、图题、代码、页码都算。
 - **页码**：一律加，页脚居中；`finalize` 自动加，检查脚本没找到页码会报错。
+- **全文标题**：文档最前面一律有标题（黑体小二居中），可带副标题和姓名、学号等信息行。
+- **公式**：一律用 LaTeX 写，经 pandoc 转成 Word 可编辑公式；单独成行的带编号，正文里夹的式子用 `[[math:…]]`。检查脚本会抓手打的式子和 LaTeX 残留。
 - **图片**：按类型给宽度区间，上限 15 cm 宽、18 cm 高，保持比例，清晰度不低于 150 dpi。
 - **自己画的图**：像人做的期刊插图，不像 AI 模板。四边坐标框、刻度朝内，曲线带不同符号，框图直角细黑线；配色由用户在黑白灰、灰色加一种主色、低饱和彩色里选；不用深蓝，柱子用柔和的淡色；不用彩色字、圆角框、阴影和彩色箭头注释。`figure_style.py` 一行设好样式。
 - **缺点表述**：只在一处集中写，2–4 句，具体、向前看；其他章节不加让步尾巴。
@@ -42,7 +44,7 @@ ln -s "$(pwd)/word-report-skill" ~/.agents/skills/word-report
 ln -s ../../.agents/skills/word-report ~/.claude/skills/word-report
 ```
 
-依赖：Python 3 + `python-docx` + `Pillow`；自己画图时还要 `matplotlib`、`numpy` 和一种宋体字体。
+依赖：Python 3 + `python-docx` + `Pillow`，写公式要 [pandoc](https://pandoc.org)；自己画图时还要 `matplotlib`、`numpy` 和一种宋体字体。
 
 ## 用法
 
