@@ -28,13 +28,18 @@
 """
 from __future__ import annotations
 
+import copy
 import os
 import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
 from typing import Iterable, Sequence
 
 from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
-from docx.oxml import OxmlElement
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT
+from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor, Twips
 
@@ -62,7 +67,11 @@ MIN_DPI = 150
 # 题注编号状态。CAPTION_BY_CHAPTER=True 时按章编号（图 3.2），否则连续编号（图 1）。
 CAPTION_BY_CHAPTER = False
 UNNUMBERED_HEADINGS = {"摘要", "摘 要", "abstract", "目录", "目 录", "参考文献", "致谢", "致 谢", "附录", "后记"}
-_state = {"chapter": 0, "图": 0, "表": 0, "bm": 0, "refs": {}, "cite_order": [], "cite_bm": {}, "bib_done": False}
+_state = {"chapter": 0, "图": 0, "表": 0, "式": 0, "bm": 0, "refs": {}, "cite_order": [], "cite_bm": {},
+          "bib_done": False, "omml_cache": {}}
+TITLE_CN, TITLE_PT = "黑体", 18          # 全文标题：黑体小二，居中
+SUBTITLE_PT = 14                         # 副标题：黑体四号
+INFO_CN, INFO_PT = "楷体", 12            # 标题下的作者、学号、课程等信息：楷体小四
 
 
 # ---------- OOXML 子元素顺序 ----------
@@ -236,23 +245,133 @@ def add_heading(doc, text: str, level: int = 1):
             _append_field(p, " SEQ 章 \\h ", "", HEADING_CN.get(1, "宋体"), HEADING_PT.get(1, 15))
         _state["图"] = 0
         _state["表"] = 0
+        _state["式"] = 0
     return p
 
 
-_REF_RE = re.compile(r"\[\[(fig|tab|cite|cite-text):([^\]]+)\]\]")
+def add_title(doc, title: str, subtitle: str | None = None, info: Sequence[str] | str | None = None):
+    """全文标题：放在文档最前面，黑体小二居中，不编号、不进导航级别。
+    subtitle 副标题（前加破折号，黑体四号）；info 标题下的信息行（姓名、学号、班级、课程、日期，楷体小四居中）。
+    用户给了题目就用原题目；没给就按内容拟一个不超过 25 字的题目，交付时说明。"""
+    title = title.strip()
+    if not title:
+        raise ValueError("全文标题不能为空")
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _set_first_line_chars(p, 0)
+    p.paragraph_format.first_line_indent = Cm(0)
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(4 if (subtitle or info) else 12)
+    p.paragraph_format.keep_with_next = True
+    set_run_font(p.add_run(title), TITLE_CN, BODY_EN, TITLE_PT, bold=False)
+    out = [p]
+    if subtitle:
+        sp = doc.add_paragraph()
+        sp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _set_first_line_chars(sp, 0)
+        sp.paragraph_format.space_after = Pt(4 if info else 12)
+        set_run_font(sp.add_run("——" + subtitle.strip().lstrip("—")), TITLE_CN, BODY_EN, SUBTITLE_PT)
+        out.append(sp)
+    lines = [info] if isinstance(info, str) else list(info or [])
+    for i, line in enumerate(lines):
+        ip = doc.add_paragraph()
+        ip.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _set_first_line_chars(ip, 0)
+        ip.paragraph_format.space_after = Pt(12 if i == len(lines) - 1 else 0)
+        set_run_font(ip.add_run(line.strip()), INFO_CN, BODY_EN, INFO_PT)
+        out.append(ip)
+    return out
+
+
+# ---------- 公式（LaTeX → Word 公式） ----------
+
+M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+
+
+def latex_to_omml(latex: str):
+    """用 pandoc 把 LaTeX 转成 Word 可编辑公式（OMML 的 m:oMath 元素）。需要本机装有 pandoc。"""
+    bad = [c for c in latex if c in "\t\a\b\f\v\r" or ord(c) < 32 and c != "\n"]
+    if bad:
+        raise ValueError("LaTeX 里有控制字符 %r，多半是 Python 字符串没加 r 前缀（\\tau 变成了制表符、"
+                         "\\approx 变成了响铃符）。写成 r\"…\"：%r" % (bad, latex))
+    cache = _state.setdefault("omml_cache", {})
+    if latex in cache:
+        return copy.deepcopy(cache[latex])
+    if not shutil.which("pandoc"):
+        raise RuntimeError("没有找到 pandoc，无法生成可编辑公式；请安装 pandoc（brew install pandoc）")
+    with tempfile.TemporaryDirectory() as d:
+        src, out = os.path.join(d, "eq.md"), os.path.join(d, "eq.docx")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write(f"$${latex}$$\n")
+        subprocess.run(["pandoc", src, "-o", out], check=True, capture_output=True)
+        with zipfile.ZipFile(out) as z:
+            xml = z.read("word/document.xml")
+    om = parse_xml(xml).find(f".//{{{M_NS}}}oMath")
+    if om is None:
+        raise ValueError(f"pandoc 没能把公式转成 OMML：{latex}")
+    cache[latex] = om
+    return copy.deepcopy(om)
+
+
+def add_equation(doc, latex: str, key: str | None = None, numbered: bool = True):
+    """单独成行的公式：LaTeX 写，转成 Word 可编辑公式，居中；编号“（1）”右对齐（按章编号时为“（3.2）”）。
+    正文用 [[eq:key]] 引用，显示为“式（1）”。"""
+    width = text_width_cm(doc)
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    _set_first_line_chars(p, 0)
+    p.paragraph_format.first_line_indent = Cm(0)
+    p.paragraph_format.space_before = Pt(3)
+    p.paragraph_format.space_after = Pt(3)
+    tabs = p.paragraph_format.tab_stops
+    tabs.add_tab_stop(Cm(width / 2), WD_TAB_ALIGNMENT.CENTER)
+    tabs.add_tab_stop(Cm(width), WD_TAB_ALIGNMENT.RIGHT)
+    set_run_font(p.add_run("\t"), BODY_CN, BODY_EN, BODY_PT)
+    p._p.append(latex_to_omml(latex))
+    if not numbered:
+        return p, None
+    set_run_font(p.add_run("\t"), BODY_CN, BODY_EN, BODY_PT)
+    _state["式"] += 1
+    n = _state["式"]
+    by_chapter = CAPTION_BY_CHAPTER and _state["chapter"] > 0
+    label = f"（{_state['chapter']}.{n}）" if by_chapter else f"（{n}）"
+    bm_name = "_Ref%09d" % (100000000 + len(_state["refs"]) + _state["bm"] + 1)
+    bm_id = _bookmark(p, bm_name, True)
+    _new_run(p, BODY_CN, BODY_PT).text = "（"
+    if by_chapter:
+        _append_field(p, " SEQ 章 \\c ", str(_state["chapter"]))
+        _new_run(p, BODY_CN, BODY_PT).text = "."
+        _append_field(p, " SEQ 式 \\* ARABIC \\s 1 ", str(n))
+    else:
+        _append_field(p, " SEQ 式 \\* ARABIC ", str(n))
+    _new_run(p, BODY_CN, BODY_PT).text = "）"
+    _bookmark_end(p, bm_id)
+    _state["refs"][f"eq:{key or bm_name}"] = (bm_name, label)
+    return p, label
+
+
+_REF_RE = re.compile(r"\[\[(fig|tab|eq|cite|cite-text|math):(.+?)\]\](?!\])")
 
 
 def add_body(doc, text: str, indent_chars: int = 2, bold: bool = False):
-    """正文段落。标记会变成交叉引用（REF 域）：
+    r"""正文段落。标记会变成交叉引用（REF 域）：
     [[fig:key]] / [[tab:key]]   显示为“图 3.2”“表 1”，可以出现在图表之前，finalize(doc) 统一回填
     [[cite:a,b,c]]              上标文献引用，如 ^[1]、^[2-4]、^[1,3]
-    [[cite-text:a]]             不上标的引用，用于“见文献[3]”这种作句子成分的场合"""
+    [[cite-text:a]]             不上标的引用，用于“见文献[3]”这种作句子成分的场合
+    [[eq:key]]                  对公式的引用，显示为“式（1）”
+    [[math:LaTeX]]              行内 Word 公式（LaTeX 转 OMML），如 [[math:\zeta = R_\Sigma / R_{\mathrm{cr}} \approx 0.79]]。
+                                带等号、上下标、分式、希腊字母的式子一律这样写，不要用普通文字拼"""
     p = doc.add_paragraph()
     pos = 0
     for m in _REF_RE.finditer(text):
         if m.start() > pos:
             set_run_font(p.add_run(text[pos:m.start()]), BODY_CN, BODY_EN, BODY_PT, bold=bold)
-        if m.group(1) in ("fig", "tab"):
+        if m.group(1) == "math":
+            p._p.append(latex_to_omml(m.group(2).strip()))
+        elif m.group(1) == "eq":
+            set_run_font(p.add_run("式"), BODY_CN, BODY_EN, BODY_PT, bold=bold)
+            add_ref(p, "eq", m.group(2).strip(), bold=bold)
+        elif m.group(1) in ("fig", "tab"):
             add_ref(p, m.group(1), m.group(2).strip(), bold=bold)
         else:
             keys = [k.strip() for k in re.split(r"[,，]", m.group(2)) if k.strip()]
@@ -642,8 +761,8 @@ def reset_counters(by_chapter: bool | None = None):
     global CAPTION_BY_CHAPTER
     if by_chapter is not None:
         CAPTION_BY_CHAPTER = by_chapter
-    _state.update({"chapter": 0, "图": 0, "表": 0, "bm": 0, "refs": {}, "cite_order": [], "cite_bm": {},
-                   "bib_done": False})
+    _state.update({"chapter": 0, "图": 0, "表": 0, "式": 0, "bm": 0, "refs": {}, "cite_order": [], "cite_bm": {},
+                   "bib_done": False, "omml_cache": {}})
 
 
 # ---------- 图片 ----------
