@@ -56,6 +56,13 @@ def build_bad(path, big_png, small_png):
     doc.add_paragraph().add_run().add_picture(small_png, width=Cm(12))
     doc.add_paragraph("图 1 小图")
     doc.add_paragraph("如图 3 所示，数据见表 1。")
+    mp = doc.add_paragraph("由此得 ζ = R")
+    sub = mp.add_run("Σ")
+    sub.font.subscript = True
+    mp.add_run("/R")
+    sub = mp.add_run("cr")
+    sub.font.subscript = True
+    mp.add_run(" ≈ 0.79，代入 $\\tau=RC$ 可得。")
     fake = doc.add_paragraph()
     fake.add_run("（一）实验原理").bold = True
     t = doc.add_table(rows=3, cols=2)
@@ -80,8 +87,11 @@ def build_good(path, big_png):
     doc = Document()
     h.reset_counters(by_chapter=False)
     h.setup_document(doc)
+    h.add_title(doc, "RC 电路时间常数的测量", info=["物理学院 2023 级　张三　学号 2023012345"])
     h.add_heading(doc, "一、实验目的", 1)
-    h.add_body(doc, "本实验测量 RC 电路的充放电曲线，并由曲线拟合得到时间常数。")
+    h.add_body(doc, "本实验测量 RC 电路的充放电曲线，并由曲线拟合得到时间常数。电容电压满足[[eq:charge_eq]]，"
+                    r"其中[[math:\tau = RC]]，[[math:\zeta = R_\Sigma / R_{\mathrm{cr}} \approx 0.79]]。")
+    h.add_equation(doc, r"U(t)=U_0\left(1-\mathrm{e}^{-t/\tau}\right)", key="charge_eq")
     h.add_heading(doc, "二、数据记录与处理", 1)
     h.add_heading(doc, "（一）充电过程", 2)
     h.add_body(doc, "充电过程中电压随时间的变化如[[fig:charge]]所示，原始读数见[[tab:raw]]。")
@@ -125,6 +135,7 @@ def build_chapter(path, big_png):
     doc = Document()
     h.reset_counters(by_chapter=True)
     h.setup_document(doc)
+    h.add_title(doc, "按章编号的测试文档")
     h.add_heading(doc, "摘要", 1)
     h.add_body(doc, "本文分析了某数据集上两种拟合方法的误差。")
     h.add_heading(doc, "1 引言", 1)
@@ -493,6 +504,25 @@ def figure_style_checks(work):
     fs.use()
     return ["作图样式：" + e for e in errs]
 
+def math_title_checks(path):
+    """全文标题在最前面；行内公式和独立公式都是 OMML；公式编号与引用“式（1）”正确。"""
+    errs = []
+    d = Document(path)
+    first = next(p for p in d.paragraphs if p.text.strip())
+    if first.text != "RC 电路时间常数的测量" or first.alignment != 1 or first.runs[0].font.size.pt != 18:
+        errs.append(f"全文标题不对：{first.text!r}")
+    m = "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath"
+    n_math = len(list(d.element.body.iter(m)))
+    if n_math != 3:
+        errs.append(f"应有 3 个 Word 公式（2 个行内、1 个独立），实际 {n_math}")
+    txt = "\n".join(p.text for p in d.paragraphs)
+    if "满足式（1）" not in txt or not any(p.text.strip().endswith("（1）") and "\t" in p.text for p in d.paragraphs):
+        errs.append("公式编号或“式（1）”引用不对")
+    if "$" in txt or "\\tau" in txt:
+        errs.append("正文里残留了 LaTeX 源码")
+    return errs
+
+
 def main():
     work = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="word-report-selftest-")
     os.makedirs(work, exist_ok=True)
@@ -516,7 +546,7 @@ def main():
                 "PRONOUN_MIX", "IMG_TOO_WIDE", "IMG_DISTORTED", "IMG_LOW_DPI", "IMG_NO_CAPTION", "EXCLAIM",
                 "TABLE_NOT_3LINE", "TABLE_SPACING", "NO_OUTLINE", "CAPTION_NO_FIELD", "XREF_MANUAL", "XREF_DANGLING",
                 "CITE_MANUAL", "CITE_DANGLING", "BIB_UNCITED", "BIB_NO_FIELD", "BIB_INDENT", "BIB_FORMAT",
-                "PAGE_NUMBER"]
+                "PAGE_NUMBER", "MATH_TEXT", "NO_TITLE"]
     for frag in ("缺文献类型标识", "非网络文献却写了引用日期", "缺 [引用日期]", "全角著录符号", "EINSTEIN"):
         if frag not in out:
             failures.append(f"bad.docx 的 BIB_FORMAT 没查出：{frag}")
@@ -548,8 +578,9 @@ def main():
     if code != 0 or "[ERROR]" in out:
         failures.append("chapter.docx 仍有 ERROR")
 
+    failures += ["good.docx: " + e for e in math_title_checks(good)]
     failures += ["good.docx: " + e for e in xml_checks(
-        good, ["图 1", "表 1", "表 2"], ["图 1", "表 1", "表 2", "图 1"])]
+        good, ["图 1", "表 1", "表 2"], ["（1）", "图 1", "表 1", "表 2", "图 1"])]
     failures += ["good.docx: " + e for e in cite_checks(
         good, ["[1]", "[2-4]", "[1,3]", "[2]"], ["[1]", "[2]", "[3]", "[4]"])]
     failures += ["chapter.docx: " + e for e in cite_checks(chap, ["[1]"], ["[1]"])]
